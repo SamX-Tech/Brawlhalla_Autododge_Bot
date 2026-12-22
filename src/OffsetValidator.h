@@ -73,7 +73,7 @@ public:
             "F2 0F 10 8B 40 01 00 00", hookInstalled ? "installed" : "not found",
             "Capture hook signature");
         Add(report, "physobject.pos", OffsetConfidence::Confirmed, validEntityCount > 0 || !hookInstalled,
-            "finite fighter positions", std::to_string(validEntityCount) + " valid actors",
+            "finite fighter positions", std::to_string(validEntityCount) + " valid actors (" + std::to_string(entityCount) + " captured pointers)",
             "Actor identification");
         Add(report, "entity.local_marker", OffsetConfidence::Conditional, localFound || validEntityCount == 0,
             "marker 9 or movement calibration", localFound ? "local found" : "unresolved",
