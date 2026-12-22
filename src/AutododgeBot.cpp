@@ -26,6 +26,7 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -83,6 +84,8 @@ struct AutododgeBot::Impl {
     bool resumeAfterAutoSafe = false;
     int healthyValidations = 0;
     StateRecorder recorder;
+    long long noActorsSinceMs = 0;
+    std::unordered_map<uintptr_t, int> legendByDp;
     std::string lastGameVersion = "unknown";
     DWORD lastProcessId = 0;
     Actor localActor;
@@ -604,11 +607,32 @@ struct AutododgeBot::Impl {
         }
 
         const long long nowMs = NowMs();
+        const bool leftHeld = (GetAsyncKeyState(VK_LEFT) & 0x8000) || (GetAsyncKeyState('A') & 0x8000);
+        const bool rightHeld = (GetAsyncKeyState(VK_RIGHT) & 0x8000) || (GetAsyncKeyState('D') & 0x8000);
         int heldSign = 0;
-        if ((GetAsyncKeyState(VK_LEFT) & 0x8000) && !(GetAsyncKeyState(VK_RIGHT) & 0x8000)) heldSign = -1;
-        if ((GetAsyncKeyState(VK_RIGHT) & 0x8000) && !(GetAsyncKeyState(VK_LEFT) & 0x8000)) heldSign = 1;
+        if (leftHeld && !rightHeld) heldSign = -1;
+        if (rightHeld && !leftHeld) heldSign = 1;
+
+        // A new match means the pinned local fighter is stale: fighters vanished for 2 s, or a slot now holds another legend.
+        if (actors.empty()) {
+            if (noActorsSinceMs == 0) noActorsSinceMs = nowMs;
+            if (nowMs - noActorsSinceMs > 2000) {
+                calibrator.reset();
+                legendByDp.clear();
+            }
+        } else {
+            noActorsSinceMs = 0;
+            for (const Actor& a : actors) {
+                if (!a.has_legend) continue;
+                const auto known = legendByDp.find(a.dp);
+                if (known != legendByDp.end() && known->second != a.legend_id) calibrator.reset();
+                legendByDp[a.dp] = a.legend_id;
+            }
+        }
+
+        // Identifying the local fighter must always run. Guessing the first actor swaps you and the enemy.
+        if (calibrator.localDp == 0) calibrator.step(actors, nowMs, heldSign);
         if (ui.calibrationMode.load() || ui.analysisMode.load()) {
-            calibrator.step(actors, nowMs, heldSign);
             Logger::calibration(calibrator.status());
         }
 
@@ -629,12 +653,19 @@ struct AutododgeBot::Impl {
                 break;
             }
         }
-        if (!local_found && !actors.empty()) {
+        if (!local_found && actors.size() == 1) {
             localActor = actors.front();
             local_x = localActor.pos_x;
             local_y = localActor.pos_y;
             local_found = true;
         }
+        if (!local_found && actors.size() >= 2) {
+            input.Reset();
+            previousEnemyAttacking = false;
+            SetStatus("Identify your fighter", "Move left and right (A/D or arrows) once so the bot can tell you from the enemy");
+            return;
+        }
+
         for (const Actor& a : actors) {
             if (local_found && a.dp == localActor.dp) continue;
             if (!enemy_found) {
