@@ -62,6 +62,7 @@ struct Actor {
     int can_dodge = 0;
     int is_stunned = 0;
     int local_marker = -999;
+    int local_marker_alt = -999;
     double damage = 0;
     int legend_id = 0;
     bool has_legend = false;

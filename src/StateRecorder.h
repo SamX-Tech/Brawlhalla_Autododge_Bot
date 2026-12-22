@@ -21,7 +21,11 @@ class StateRecorder {
 public:
     ~StateRecorder() { Close(); }
 
-    void Record(const Actor& local, const Actor& enemy, bool active, bool dryRun, bool safeMode) {
+    // Names of extra raw-probe columns written after each actor's standard columns (see Record).
+    void SetProbeColumns(std::vector<std::string> names) { probeNames_ = std::move(names); }
+
+    void Record(const Actor& local, const Actor& enemy, bool active, bool dryRun, bool safeMode, bool dodgeRecent,
+                const std::vector<std::string>& localProbe, const std::vector<std::string>& enemyProbe) {
         using namespace std::chrono;
         const long long nowEpochMs = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
         if (file_.is_open() && nowEpochMs - lastWriteMs_ > kGapMs) Close();
@@ -32,8 +36,10 @@ public:
         std::ostringstream row;
         row << std::fixed << std::setprecision(3) << nowEpochMs;
         WriteActor(row, local);
+        WriteProbe(row, localProbe);
         WriteActor(row, enemy);
-        row << ',' << (active ? 1 : 0) << ',' << (dryRun ? 1 : 0) << ',' << (safeMode ? 1 : 0) << '\n';
+        WriteProbe(row, enemyProbe);
+        row << ',' << (active ? 1 : 0) << ',' << (dryRun ? 1 : 0) << ',' << (safeMode ? 1 : 0) << ',' << (dodgeRecent ? 1 : 0) << '\n';
         const std::string text = row.str();
         file_ << text;
         bytes_ += text.size();
@@ -66,6 +72,10 @@ private:
             << ',' << a.remaining_options << ',' << a.knocked_back << ',' << a.legend_id << ',' << a.weapon_type_id;
     }
 
+    void WriteProbe(std::ostringstream& row, const std::vector<std::string>& values) const {
+        for (std::size_t i = 0; i < probeNames_.size(); ++i) row << ',' << (i < values.size() ? values[i] : std::string());
+    }
+
     static const char* ActorColumns() {
         return "dp,x,y,facing,airborne,can_dodge,stunned,attacking,attack_id,damage,stocks,dead,edging,"
                "remaining_options,knocked_back,legend_id,weapon_type_id";
@@ -95,9 +105,10 @@ private:
                 prefixed += c;
                 if (c == ',') prefixed += side;
             }
+            for (const std::string& name : probeNames_) prefixed += std::string(",") + side + name;
             header += "," + prefixed;
         }
-        header += ",bot_active,dry_run,safe_mode\n";
+        header += ",bot_active,dry_run,safe_mode,dodge_recent\n";
         file_ << header;
         bytes_ = header.size();
         lastWriteMs_ = nowEpochMs;
@@ -116,6 +127,7 @@ private:
         for (std::size_t i = 0; i + kMaxFiles - 1 < files.size(); ++i) fs::remove(files[i], ec);
     }
 
+    std::vector<std::string> probeNames_;
     std::ofstream file_;
     std::uintmax_t bytes_ = 0;
     long long lastWriteMs_ = 0;

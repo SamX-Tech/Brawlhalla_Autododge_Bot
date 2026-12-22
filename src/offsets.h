@@ -23,6 +23,8 @@ namespace Offsets {
     constexpr uintptr_t LEGEND_PTR = 0x3E8;
     constexpr uintptr_t LEGEND_ID = 0x48;
     constexpr uintptr_t LOCAL_MARKER = 0x250;
+    // Candidate from community offset posts dated 2026-03-13 (isLocalPlayer: 9 = local, 0 = other). Unverified on this build.
+    constexpr uintptr_t LOCAL_MARKER_ALT = 0x260;
 
     constexpr uintptr_t AIRBORNE_CURRENT = 0x12C;
     constexpr uintptr_t AIRBORNE_LEGACY = 0x124;

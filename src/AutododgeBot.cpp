@@ -29,7 +29,38 @@
 #include <unordered_map>
 #include <vector>
 
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+
 namespace {
+// Without this Windows sleeps in 15.6 ms steps, which made the bot poll every 15 or 31 ms. Raises the timer
+// resolution to 1 ms and opts the process out of timer-resolution and execution-speed throttling.
+struct TimerResolutionScope {
+    TimerResolutionScope() {
+        timeBeginPeriod(1);
+#ifdef PROCESS_POWER_THROTTLING_CURRENT_VERSION
+        PROCESS_POWER_THROTTLING_STATE state{};
+        state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+        state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+#ifdef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+        state.ControlMask |= PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+#endif
+        state.StateMask = 0;
+        SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+#endif
+    }
+    ~TimerResolutionScope() { timeEndPeriod(1); }
+    TimerResolutionScope(const TimerResolutionScope&) = delete;
+    TimerResolutionScope& operator=(const TimerResolutionScope&) = delete;
+};
+
+// Raw values recorded next to the standard columns so unconfirmed offsets can be checked against real play.
+// Entity-relative 4-byte ints, then PhysObject-relative 8-byte doubles.
+constexpr uintptr_t kEntityProbeOffsets[] = {0x07C, 0x0E4, 0x0EC, 0x108, 0x110, 0x12C, 0x144, 0x154, 0x158, 0x190,
+                                             0x1A0, 0x1A4, 0x1A8, 0x220, 0x230, 0x248, 0x250, 0x25C, 0x260, 0x2A4,
+                                             0x2A8, 0x2B0, 0x2B8, 0x2C8};
+constexpr uintptr_t kPhysProbeOffsets[] = {0x110, 0x118, 0x130, 0x138, 0x140, 0x148};
+
 void PlayTone(int frequency, int durationMs, int gapMs = 18) {
     if (frequency <= 0 || durationMs <= 0) return;
     Beep(static_cast<DWORD>(frequency), static_cast<DWORD>(durationMs));
@@ -96,7 +127,38 @@ struct AutododgeBot::Impl {
     bool enemy_attacking = false;
     static constexpr int kAutoPauseAfterFailures = 5;
 
-    explicit Impl(UiState& state) : ui(state) {}
+    explicit Impl(UiState& state) : ui(state) {
+        std::vector<std::string> names;
+        for (uintptr_t offset : kEntityProbeOffsets) names.push_back("e_" + HexOffset(offset));
+        for (uintptr_t offset : kPhysProbeOffsets) names.push_back("p_" + HexOffset(offset));
+        recorder.SetProbeColumns(std::move(names));
+    }
+
+    static std::string HexOffset(uintptr_t offset) {
+        std::ostringstream text;
+        text << "0x" << std::uppercase << std::hex << offset;
+        return text.str();
+    }
+
+    std::vector<std::string> ReadProbes(const Actor& a) {
+        std::vector<std::string> values;
+        for (uintptr_t offset : kEntityProbeOffsets) {
+            int value = 0;
+            if (a.entity_ptr > 0x10000 && mem.try_read(a.entity_ptr + offset, value)) values.push_back(std::to_string(value));
+            else values.emplace_back();
+        }
+        for (uintptr_t offset : kPhysProbeOffsets) {
+            double value = 0;
+            if (a.dp != 0 && mem.try_read(a.dp + offset, value) && IsFiniteNumber(value)) {
+                std::ostringstream text;
+                text << std::fixed << std::setprecision(3) << value;
+                values.push_back(text.str());
+            } else {
+                values.emplace_back();
+            }
+        }
+        return values;
+    }
 
     ~Impl() {
         RestoreHook();
@@ -220,6 +282,7 @@ struct AutododgeBot::Impl {
             a.can_dodge = mem.read<int>(a.entity_ptr + (useNewOffsets ? Offsets::CAN_DODGE_CURRENT : Offsets::CAN_DODGE_LEGACY));
             a.is_stunned = mem.read<int>(a.entity_ptr + Offsets::IS_STUNNED);
             a.local_marker = mem.read<int>(a.entity_ptr + Offsets::LOCAL_MARKER);
+            a.local_marker_alt = mem.read<int>(a.entity_ptr + Offsets::LOCAL_MARKER_ALT);
             a.damage = mem.read<double>(a.entity_ptr + Offsets::DAMAGE);
             const uintptr_t legendPtr = mem.read<uintptr_t>(a.entity_ptr + Offsets::LEGEND_PTR);
             if (legendPtr > 0x10000 && legendPtr < 0x7FFFFFFFFFFF) {
@@ -416,6 +479,7 @@ struct AutododgeBot::Impl {
     }
 
     void run() {
+        TimerResolutionScope timerResolution;
         using clock = std::chrono::steady_clock;
         auto lastFrame = clock::now();
         std::chrono::milliseconds accumulator{0};
@@ -653,6 +717,26 @@ struct AutododgeBot::Impl {
                 break;
             }
         }
+        if (!local_found) {
+            // Candidate marker at +0x260: trusted only when exactly one fighter reads 9 and every other reads 0.
+            const Actor* markedLocal = nullptr;
+            int markedCount = 0;
+            bool othersAreZero = true;
+            for (const Actor& a : actors) {
+                if (a.local_marker_alt == 9) {
+                    ++markedCount;
+                    markedLocal = &a;
+                } else if (a.local_marker_alt != 0) {
+                    othersAreZero = false;
+                }
+            }
+            if (markedCount == 1 && othersAreZero) {
+                localActor = *markedLocal;
+                local_x = localActor.pos_x;
+                local_y = localActor.pos_y;
+                local_found = true;
+            }
+        }
         if (!local_found && actors.size() == 1) {
             localActor = actors.front();
             local_x = localActor.pos_x;
@@ -703,7 +787,9 @@ struct AutododgeBot::Impl {
         }
 
         if (local_found && enemy_found) {
-            recorder.Record(localActor, enemyActor, ui.active.load(), ui.dryRun.load(), ui.safeModeActive.load());
+            const bool dodgeRecent = lastDodgeAtMs != 0 && nowMs - lastDodgeAtMs < 150;
+            recorder.Record(localActor, enemyActor, ui.active.load(), ui.dryRun.load(), ui.safeModeActive.load(), dodgeRecent,
+                            ReadProbes(localActor), ReadProbes(enemyActor));
         }
 
         if (cfg.safe_mode_enabled && (!local_found || !enemy_found)) {

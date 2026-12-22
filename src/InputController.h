@@ -7,7 +7,7 @@
 
 class InputController {
 public:
-    void Press(WORD vk, int holdMs = 5) {
+    void Press(WORD vk, int holdMs = 20) {
         Down(vk);
         Sleep(holdMs);
         Up(vk);
