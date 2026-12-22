@@ -24,7 +24,10 @@ public:
     // Names of extra raw-probe columns written after each actor's standard columns (see Record).
     void SetProbeColumns(std::vector<std::string> names) { probeNames_ = std::move(names); }
 
+    // keysMask: physical keys held (bit 1 A, 2 D, 4 W, 8 S, 16 Space, 32 J, 64 K, 128 L, 256 Shift, 512-4096 arrows).
+    // localSource: how the local fighter was chosen (2 calibration, 4 only one fighter visible).
     void Record(const Actor& local, const Actor& enemy, bool active, bool dryRun, bool safeMode, bool dodgeRecent,
+                int keysMask, int localSource,
                 const std::vector<std::string>& localProbe, const std::vector<std::string>& enemyProbe) {
         using namespace std::chrono;
         const long long nowEpochMs = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
@@ -39,7 +42,7 @@ public:
         WriteProbe(row, localProbe);
         WriteActor(row, enemy);
         WriteProbe(row, enemyProbe);
-        row << ',' << (active ? 1 : 0) << ',' << (dryRun ? 1 : 0) << ',' << (safeMode ? 1 : 0) << ',' << (dodgeRecent ? 1 : 0) << '\n';
+        row << ',' << (active ? 1 : 0) << ',' << (dryRun ? 1 : 0) << ',' << (safeMode ? 1 : 0) << ',' << (dodgeRecent ? 1 : 0) << ',' << keysMask << ',' << localSource << '\n';
         const std::string text = row.str();
         file_ << text;
         bytes_ += text.size();
@@ -108,7 +111,7 @@ private:
             for (const std::string& name : probeNames_) prefixed += std::string(",") + side + name;
             header += "," + prefixed;
         }
-        header += ",bot_active,dry_run,safe_mode,dodge_recent\n";
+        header += ",bot_active,dry_run,safe_mode,dodge_recent,keys,local_source\n";
         file_ << header;
         bytes_ = header.size();
         lastWriteMs_ = nowEpochMs;

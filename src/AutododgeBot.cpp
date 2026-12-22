@@ -54,6 +54,22 @@ struct TimerResolutionScope {
     TimerResolutionScope& operator=(const TimerResolutionScope&) = delete;
 };
 
+// Physical keys held right now, as a bitmask for the recorder (see StateRecorder::Record).
+int ReadKeyMask() {
+    struct KeyBit {
+        int vk;
+        int bit;
+    };
+    static constexpr KeyBit kKeys[] = {{'A', 1},        {'D', 2},        {'W', 4},         {'S', 8},          {VK_SPACE, 16},
+                                       {'J', 32},       {'K', 64},       {'L', 128},       {VK_SHIFT, 256},   {VK_LEFT, 512},
+                                       {VK_RIGHT, 1024}, {VK_UP, 2048},  {VK_DOWN, 4096}};
+    int mask = 0;
+    for (const KeyBit& key : kKeys) {
+        if (GetAsyncKeyState(key.vk) & 0x8000) mask |= key.bit;
+    }
+    return mask;
+}
+
 // Raw values recorded next to the standard columns so unconfirmed offsets can be checked against real play.
 // Entity-relative 4-byte ints, then PhysObject-relative 8-byte doubles.
 constexpr uintptr_t kEntityProbeOffsets[] = {0x07C, 0x0E4, 0x0EC, 0x108, 0x110, 0x12C, 0x144, 0x154, 0x158, 0x190,
@@ -695,7 +711,11 @@ struct AutododgeBot::Impl {
         }
 
         // Identifying the local fighter must always run. Guessing the first actor swaps you and the enemy.
-        if (calibrator.localDp == 0) calibrator.step(actors, nowMs, heldSign);
+        const bool attackKeyDown = (GetAsyncKeyState('J') & 0x8000) || (GetAsyncKeyState('K') & 0x8000) || (GetAsyncKeyState('L') & 0x8000);
+        if (calibrator.localDp == 0) {
+            calibrator.step(actors, nowMs, heldSign);
+            calibrator.stepAttack(actors, nowMs, attackKeyDown);
+        }
         if (ui.calibrationMode.load() || ui.analysisMode.load()) {
             Logger::calibration(calibrator.status());
         }
@@ -708,33 +728,17 @@ struct AutododgeBot::Impl {
         localActor = {};
         enemyActor = {};
 
+        // Only movement or attack-key calibration may name the local fighter. The +0x250 and +0x260 marker
+        // offsets are unverified on this build, so they are recorded as raw probes but never trusted here.
+        int localSource = 0;
         for (const Actor& a : actors) {
-            if (a.local_marker == 9 || (calibrator.localDp != 0 && a.dp == calibrator.localDp)) {
+            if (calibrator.localDp != 0 && a.dp == calibrator.localDp) {
                 localActor = a;
                 local_x = a.pos_x;
                 local_y = a.pos_y;
                 local_found = true;
+                localSource = 2;
                 break;
-            }
-        }
-        if (!local_found) {
-            // Candidate marker at +0x260: trusted only when exactly one fighter reads 9 and every other reads 0.
-            const Actor* markedLocal = nullptr;
-            int markedCount = 0;
-            bool othersAreZero = true;
-            for (const Actor& a : actors) {
-                if (a.local_marker_alt == 9) {
-                    ++markedCount;
-                    markedLocal = &a;
-                } else if (a.local_marker_alt != 0) {
-                    othersAreZero = false;
-                }
-            }
-            if (markedCount == 1 && othersAreZero) {
-                localActor = *markedLocal;
-                local_x = localActor.pos_x;
-                local_y = localActor.pos_y;
-                local_found = true;
             }
         }
         if (!local_found && actors.size() == 1) {
@@ -742,11 +746,12 @@ struct AutododgeBot::Impl {
             local_x = localActor.pos_x;
             local_y = localActor.pos_y;
             local_found = true;
+            localSource = 4;
         }
         if (!local_found && actors.size() >= 2) {
             input.Reset();
             previousEnemyAttacking = false;
-            SetStatus("Identify your fighter", "Move left and right (A/D or arrows) once so the bot can tell you from the enemy");
+            SetStatus("Identify your fighter", "Move left/right or throw an attack once so the bot can tell you from the enemy");
             return;
         }
 
@@ -789,7 +794,7 @@ struct AutododgeBot::Impl {
         if (local_found && enemy_found) {
             const bool dodgeRecent = lastDodgeAtMs != 0 && nowMs - lastDodgeAtMs < 150;
             recorder.Record(localActor, enemyActor, ui.active.load(), ui.dryRun.load(), ui.safeModeActive.load(), dodgeRecent,
-                            ReadProbes(localActor), ReadProbes(enemyActor));
+                            ReadKeyMask(), localSource, ReadProbes(localActor), ReadProbes(enemyActor));
         }
 
         if (cfg.safe_mode_enabled && (!local_found || !enemy_found)) {

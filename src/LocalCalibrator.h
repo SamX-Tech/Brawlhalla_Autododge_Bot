@@ -14,6 +14,9 @@ struct CalibCandidate {
     int matchedLeftMs = 0;
     int matchedRightMs = 0;
     long long lastSeenMs = 0;
+    bool wasAttacking = false;
+    long long creditedKeyRiseMs = 0;
+    int attackMatches = 0;
 };
 
 class LocalCalibrator {
@@ -26,6 +29,8 @@ public:
         heldSign_ = 0;
         heldSinceMs_ = 0;
         lastStepMs_ = 0;
+        attackKeyWasDown_ = false;
+        lastKeyRiseMs_ = 0;
         candidates_.clear();
     }
 
@@ -88,9 +93,51 @@ public:
         }
     }
 
+    // Second identification signal: your own attack key press is followed within 250 ms by exactly one fighter
+    // starting an attack. Two matches for one fighter and none for the others identifies you. Call after step().
+    void stepAttack(const std::vector<Actor>& actors, long long nowMs, bool attackKeyDown) {
+        if (localDp != 0) return;
+        const bool keyRise = attackKeyDown && !attackKeyWasDown_;
+        attackKeyWasDown_ = attackKeyDown;
+        if (keyRise) lastKeyRiseMs_ = nowMs;
+
+        for (const Actor& actor : actors) {
+            CalibCandidate* candidate = nullptr;
+            for (auto& c : candidates_) {
+                if (c.dp == actor.dp) {
+                    candidate = &c;
+                    break;
+                }
+            }
+            if (!candidate) continue;
+            const bool rise = actor.is_attacking && !candidate->wasAttacking;
+            candidate->wasAttacking = actor.is_attacking;
+            if (rise && lastKeyRiseMs_ != 0 && nowMs - lastKeyRiseMs_ <= 250 &&
+                candidate->creditedKeyRiseMs != lastKeyRiseMs_) {
+                candidate->creditedKeyRiseMs = lastKeyRiseMs_;
+                ++candidate->attackMatches;
+            }
+        }
+
+        CalibCandidate* best = nullptr;
+        int second = 0;
+        for (auto& candidate : candidates_) {
+            if (!best || candidate.attackMatches > best->attackMatches) {
+                if (best) second = std::max(second, best->attackMatches);
+                best = &candidate;
+            } else {
+                second = std::max(second, candidate.attackMatches);
+            }
+        }
+        if (best && best->attackMatches >= 2 && second == 0) {
+            localDp = best->dp;
+            candidates_.clear();
+        }
+    }
+
     std::string status() const {
         if (localDp) return "Calibrated local actor";
-        return "Hold left/right to identify local player (" + std::to_string(candidates_.size()) + " candidates)";
+        return "Move left/right or attack once to identify your fighter (" + std::to_string(candidates_.size()) + " candidates)";
     }
 
 private:
@@ -98,5 +145,7 @@ private:
     int heldSign_ = 0;
     long long heldSinceMs_ = 0;
     long long lastStepMs_ = 0;
+    bool attackKeyWasDown_ = false;
+    long long lastKeyRiseMs_ = 0;
     std::vector<CalibCandidate> candidates_;
 };
