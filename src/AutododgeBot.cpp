@@ -133,6 +133,7 @@ struct AutododgeBot::Impl {
     int healthyValidations = 0;
     StateRecorder recorder;
     long long noActorsSinceMs = 0;
+    long long lastOffenseLogMs = 0;
     std::unordered_map<uintptr_t, int> legendByDp;
     std::string lastGameVersion = "unknown";
     DWORD lastProcessId = 0;
@@ -750,6 +751,10 @@ struct AutododgeBot::Impl {
             localSource = 4;
         }
         if (!local_found && actors.size() >= 2) {
+            // Nobody identified yet, or a replay with no local player: still record both fighters (local_source 0)
+            // so matches and replays can be used as training data. Nothing is pressed here.
+            recorder.Record(actors[0], actors[1], ui.active.load(), ui.dryRun.load(), ui.safeModeActive.load(), false,
+                            ReadKeyMask(), 0, ReadProbes(actors[0]), ReadProbes(actors[1]));
             input.Reset();
             previousEnemyAttacking = false;
             SetStatus("Identify your fighter", "Move left/right or throw an attack once so the bot can tell you from the enemy");
@@ -889,6 +894,11 @@ struct AutododgeBot::Impl {
         } else if (local_found && enemy_found && (ui.offenseEnabled.load() || cfg.offense_enabled) && !ui.dryRun.load()) {
             const int forced = cfg.combo_recognition_enabled ? combo.PendingMoveId(nowMs) : -1;
             const AttackChoice choice = OffenseController::PickAttack(localActor, enemyActor, youVel, enyVel, forced);
+            if (!choice.move && nowMs - lastOffenseLogMs >= 3000) {
+                lastOffenseLogMs = nowMs;
+                Logger::info("Offense on, no attack chosen: dx=" + std::to_string(static_cast<int>(enemy_x - local_x)) +
+                             " dy=" + std::to_string(static_cast<int>(enemy_y - local_y)));
+            }
             if (choice.move) {
                 const bool towardRight = enemy_x >= local_x;
                 OffenseController::Execute(input, *choice.move, towardRight);
