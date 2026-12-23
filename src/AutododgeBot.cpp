@@ -15,6 +15,7 @@
 #include "memory.h"
 #include "numeric.h"
 #include "offsets.h"
+#include "game_keys.h"
 #include "paths.h"
 #include "StateRecorder.h"
 
@@ -711,7 +712,7 @@ struct AutododgeBot::Impl {
         }
 
         // Identifying the local fighter must always run. Guessing the first actor swaps you and the enemy.
-        const bool attackKeyDown = (GetAsyncKeyState('J') & 0x8000) || (GetAsyncKeyState('K') & 0x8000) || (GetAsyncKeyState('L') & 0x8000);
+        const bool attackKeyDown = GameKeys::PlayerHolds(GameKeys::LightAttack) || GameKeys::PlayerHolds(GameKeys::HeavyAttack);
         if (calibrator.localDp == 0) {
             calibrator.step(actors, nowMs, heldSign);
             calibrator.stepAttack(actors, nowMs, attackKeyDown);
@@ -851,15 +852,16 @@ struct AutododgeBot::Impl {
                 if (!dryRun) {
                     WORD dirKey = 0;
                     switch (dir) {
-                        case DodgeDir::Left: dirKey = VK_LEFT; break;
-                        case DodgeDir::Right: dirKey = VK_RIGHT; break;
-                        case DodgeDir::Up: dirKey = VK_UP; break;
-                        case DodgeDir::Down: dirKey = VK_DOWN; break;
+                        case DodgeDir::Left: dirKey = GameKeys::Left; break;
+                        case DodgeDir::Right: dirKey = GameKeys::Right; break;
+                        case DodgeDir::Up: dirKey = GameKeys::Up; break;
+                        case DodgeDir::Down: dirKey = GameKeys::Down; break;
                         default: break;
                     }
-                    if (dirKey) input.Down(dirKey);
+                    const bool injectDirection = dirKey != 0 && !GameKeys::PlayerHolds(dirKey);
+                    if (injectDirection) input.Down(dirKey);
                     input.Press(HotkeyManager::Parse(cfg.hotkeys.dodge.empty() ? cfg.dodge_key : cfg.hotkeys.dodge, 'Z'));
-                    if (dirKey) input.Release(dirKey);
+                    if (injectDirection) input.Release(dirKey);
                     NotifySound("dodge");
                 }
                 dodgeArmed = false;

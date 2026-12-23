@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game_keys.h"
 #include "GameDataManager.h"
 #include "InputController.h"
 #include "attack_table.h"
@@ -138,13 +139,12 @@ public:
         const bool isSide = name.find("Side") != std::string::npos;
         const bool isDown = name.find("Down") != std::string::npos || isGroundPound;
 
-        if (isSide) input.Down(towardRight ? VK_RIGHT : VK_LEFT);
-        else if (isDown) input.Down(VK_DOWN);
+        const WORD direction = isSide ? (towardRight ? GameKeys::Right : GameKeys::Left) : (isDown ? GameKeys::Down : WORD(0));
+        const bool injectDirection = direction != 0 && !GameKeys::PlayerHolds(direction);
 
-        input.Press(isHeavy ? 'K' : 'J');
-
-        if (isSide) input.Release(towardRight ? VK_RIGHT : VK_LEFT);
-        else if (isDown) input.Release(VK_DOWN);
+        if (injectDirection) input.Down(direction);
+        input.Press(isHeavy ? GameKeys::HeavyAttack : GameKeys::LightAttack);
+        if (injectDirection) input.Release(direction);
     }
 
 private:

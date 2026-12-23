@@ -7,8 +7,13 @@
 // documented post-patch fields (airborne, CanDodge).
 
 namespace Offsets {
-    constexpr uintptr_t POS_X = 0x140;
-    constexpr uintptr_t POS_Y = 0x138;
+    // Verified on recordings from 2026-12-22 (this game build), relative to the captured PhysObject:
+    //   +0x148 follows held A/D for the local fighter in 82% of 211 windows (the old +0x140 only 56%)  -> horizontal X.
+    //   +0x140 falls after a jump press in 102 of 122 cases                                          -> vertical Y, larger = lower.
+    //   +0x138 reads a constant 1.0 and was never a coordinate.
+    // Y therefore grows downward. Whether the hitbox tables use the same convention is not verified.
+    constexpr uintptr_t POS_X = 0x148;
+    constexpr uintptr_t POS_Y = 0x140;
     constexpr uintptr_t LIGHT_ATTACK = 0x048;
     constexpr uintptr_t ATTACK_FAMILY = 0x050;
     constexpr uintptr_t HEAVY_ATTACK = 0x054;
